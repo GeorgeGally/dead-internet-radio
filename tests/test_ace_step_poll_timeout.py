@@ -14,6 +14,7 @@ class AceStepPollTimeoutTest(unittest.TestCase):
 
         with patch.object(generate.time, "time", side_effect=lambda: now[0]), \
              patch.object(generate.time, "sleep", side_effect=sleep), \
+             patch.object(generate, "ACE_STEP_GENERATION_TIMEOUT_SECONDS", 600), \
              patch.object(generate, "query_ace_step", side_effect=query):
             result = generate.poll_ace_step("task", estimated_duration=162)
 

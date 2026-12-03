@@ -33,7 +33,7 @@ A song takes about 1.1x its length to render when the laptop is cool and about 2
 once the cool guard is freezing it. `poll_ace_step` allows six times the song's
 length, at least 900 s, plus ACE-Step's generation deadline (`ACESTEP_GENERATION_TIMEOUT`, 600 s).
 
-## Poll deadlines include model setup
+## Poll deadline stopped admin generation 177
 
 Admin generation 177 failed on track 2, "Derelict Auto Floor" (162 s song). The
 PC worker's poll deadline was max(900, 162*6) = 972 s. Its journal shows the
@@ -47,3 +47,6 @@ failure; why ACE-Step had not finished by then is unknown.
 It reads `ACESTEP_GENERATION_TIMEOUT` (default 600), the same setting ACE-Step
 uses for its own generation deadline, so the client waits at least as long as
 ACE-Step does.
+
+The trade-off: a task that is genuinely hung now holds the render for up to
+that many extra seconds per track before it is reported as failed.
