@@ -31,7 +31,7 @@ to keep about 650 MiB spare. Raising it needs a real render on the PC first: ask
 
 A song takes about 1.1x its length to render when the laptop is cool and about 2x
 once the cool guard is freezing it. `poll_ace_step` allows six times the song's
-length, at least 900 s, plus ACE-Step's generation deadline (`ACESTEP_GENERATION_TIMEOUT`, 600 s).
+length, at least 900 s, plus ACE-Step's generation deadline (`ACESTEP_GENERATION_TIMEOUT`, 3600 s).
 
 ## Poll deadline stopped admin generation 177
 
@@ -44,7 +44,7 @@ result appeared before the kill. The client poll deadline caused the show
 failure; why ACE-Step had not finished by then is unknown.
 
 `generate.py` adds `ACE_STEP_GENERATION_TIMEOUT_SECONDS` to the poll deadline.
-It reads `ACESTEP_GENERATION_TIMEOUT` (default 600), the same setting ACE-Step
+It reads `ACESTEP_GENERATION_TIMEOUT` (default 3600), the same setting ACE-Step
 uses for its own generation deadline, so the client waits at least as long as
 ACE-Step does.
 
