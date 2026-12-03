@@ -148,6 +148,7 @@ class AceStepManager
         'ACESTEP_DROP_TORCH_DIT' => ENV.fetch('ACESTEP_DROP_TORCH_DIT', '1'),
         'ACESTEP_MLX_CACHE_LIMIT_GB' => ENV.fetch('ACESTEP_MLX_CACHE_LIMIT_GB', '1'),
         'ACESTEP_MLX_VAE_FP16' => ENV.fetch('ACESTEP_MLX_VAE_FP16', '1'),
+        'ACESTEP_GENERATION_TIMEOUT' => ENV.fetch('ACESTEP_GENERATION_TIMEOUT', '3600'),
       }
       pid = Process.spawn(
         env,
