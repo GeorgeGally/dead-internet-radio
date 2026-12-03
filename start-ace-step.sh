@@ -20,6 +20,10 @@ cd "$ROOT/ACE-Step-1.5" || exit 1
 # ACESTEP_DROP_TORCH_DIT and ACESTEP_MLX_CACHE_LIMIT_GB (patches/ace-step-mlx-
 # memory.patch) free the PyTorch DiT layers once MLX has its copy and stop MLX
 # hoarding freed buffers: one-track peak 29 GB -> 22 GB (2026-10-25).
+# ACE-Step stops a single generation after ACESTEP_GENERATION_TIMEOUT (default
+# 600 s). With the cool guard freezing renders and CPU offload on, a track can
+# take longer, so allow an hour. generate.py reads the same variable.
+ACESTEP_GENERATION_TIMEOUT="${ACESTEP_GENERATION_TIMEOUT:-3600}" \
 ACESTEP_SAVE_MEMORY=1 CHECK_UPDATE=false \
 ACESTEP_MPS_HALF="${ACESTEP_MPS_HALF:-1}" \
 ACESTEP_DROP_TORCH_DIT="${ACESTEP_DROP_TORCH_DIT:-1}" \
