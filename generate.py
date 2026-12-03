@@ -27,6 +27,7 @@ ACE_STEP_URL = os.getenv("ACE_STEP_URL", "http://localhost:8001")
 MIN_TRACK_SECONDS = int(os.getenv("MIN_TRACK_SECONDS", "105"))
 # The generation PC's 8 GB GPU runs out of memory at 360 s and has 200 MB left at 330 s.
 MAX_TRACK_SECONDS = int(os.getenv("MAX_TRACK_SECONDS", "300"))
+ACE_STEP_GENERATION_TIMEOUT_SECONDS = 600
 # Most songs land evenly across this range. A few fall short of it, fewer run past it.
 NORMAL_TRACK_SECONDS = (150, 270)
 SHORT_TRACK_CHANCE = 1 / 20
@@ -703,7 +704,7 @@ def query_ace_step(task_id: str, http_timeout: int = 10) -> dict | None:
 def poll_ace_step(task_id: str, poll_interval: int = 15,
                   track_number: int = 0, total_tracks: int = 0, estimated_duration: int = 240) -> dict:
     # Render time grows with the song, and the cool guard has stretched it to 4x.
-    timeout = max(900, estimated_duration * 6)
+    timeout = max(900, estimated_duration * 6) + ACE_STEP_GENERATION_TIMEOUT_SECONDS
     start = time.time()
     consecutive_errors = 0
     while True:

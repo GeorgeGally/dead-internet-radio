@@ -31,4 +31,14 @@ to keep about 650 MiB spare. Raising it needs a real render on the PC first: ask
 
 A song takes about 1.1x its length to render when the laptop is cool and about 2x
 once the cool guard is freezing it. `poll_ace_step` allows six times the song's
-length, at least 900 s.
+length, at least 900 s, plus 600 s for ACE-Step's own generation deadline.
+
+## Poll deadlines include model setup
+
+Admin generation 177 repeatedly stopped on track 2, a 162 s song. The PC poll
+deadline was 972 s from task submission, but ACE-Step spent several minutes
+loading and offloading its language model before audio generation began. The
+client therefore timed out before ACE-Step's 600 s generation deadline could
+report whether the render would finish or fail. Add ACE-Step's generation
+deadline to the client budget; otherwise slow model setup consumes time the
+render itself needs.
