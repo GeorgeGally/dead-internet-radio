@@ -27,7 +27,7 @@ ACE_STEP_URL = os.getenv("ACE_STEP_URL", "http://localhost:8001")
 MIN_TRACK_SECONDS = int(os.getenv("MIN_TRACK_SECONDS", "105"))
 # The generation PC's 8 GB GPU runs out of memory at 360 s and has 200 MB left at 330 s.
 MAX_TRACK_SECONDS = int(os.getenv("MAX_TRACK_SECONDS", "300"))
-ACE_STEP_GENERATION_TIMEOUT_SECONDS = 600
+ACE_STEP_GENERATION_TIMEOUT_SECONDS = int(os.getenv("ACESTEP_GENERATION_TIMEOUT", "600"))
 # Most songs land evenly across this range. A few fall short of it, fewer run past it.
 NORMAL_TRACK_SECONDS = (150, 270)
 SHORT_TRACK_CHANCE = 1 / 20

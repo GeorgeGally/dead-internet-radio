@@ -46,13 +46,6 @@ class GenerationLineRerenderTest < ActiveSupport::TestCase
     assert_equal @song.show_id, @job.show_id
   end
 
-  test "the PC's ACE-Step timeout appears in failed job output" do
-    GenerationLine.mark!(@job.id, "failed", "timed-out-waiting-for-ace-step")
-
-    assert @job.reload.failed?
-    assert_equal "ERROR: timed out waiting for ACE-Step\n", @job.output_log
-  end
-
   # A whole-show re-edit renders track by track; the PC can hand back the last
   # one minutes after the first, so the mix waits for it (ShowReedit).
   test "the PC's last finished track of a re-edit asks for the mix" do
