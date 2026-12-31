@@ -162,7 +162,7 @@ async function autoplayAllowed() {
     await refusedIn(1000, probe.play());
     if (!Context) return true;
     ctx = new Context();
-    if (ctx.state === 'suspended') await refusedIn(300, ctx.resume());
+    if (ctx.state !== 'running') await refusedIn(300, ctx.resume());
     return ctx.state === 'running';
   } catch (e) {
     return false;
@@ -324,6 +324,7 @@ function showWelcome(allowed) {
       if (unlock && unlock.then) unlock.then(unlocked, unlocked);
       else unlocked();
     }
+    unlockMusicPath();
     Promise.all([onAir, lore]).then(([{ audio: clips }]) => {
       if (dismissed) return;
       airing = true;
@@ -382,12 +383,135 @@ function currentTime() {
   return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
 }
 
+// Music leaves the element through this graph, so a held AudioContext is
+// silence even while #player.play() succeeds. The DJ voice is a plain
+// <audio> element and keeps talking. iOS reports that hold as "interrupted",
+// not "suspended", after a lock, a call, or another app taking the route.
+function audioContextHeld() {
+  return !!(audioCtx && audioCtx.state !== 'running' && audioCtx.state !== 'closed');
+}
+
+function resumeAudioContext() {
+  if (!audioCtx || audioCtx.state === 'running' || audioCtx.state === 'closed') return Promise.resolve();
+  try {
+    const resumed = audioCtx.resume();
+    return resumed && resumed.then ? resumed.catch(() => {}) : Promise.resolve();
+  } catch (e) {
+    return Promise.resolve();
+  }
+}
+
+function preferPlaybackSession() {
+  try {
+    if (navigator.audioSession && navigator.audioSession.type !== 'playback') {
+      navigator.audioSession.type = 'playback';
+    }
+  } catch (e) {}
+}
+
+function unlockMusicPath() {
+  preferPlaybackSession();
+  const Context = window.AudioContext || window.webkitAudioContext;
+  if (!audioCtx && Context) {
+    try {
+      audioCtx = new Context();
+      audioCtx.addEventListener('statechange', onAudioContextState);
+    } catch (e) {}
+  }
+  return resumeAudioContext();
+}
+
+function onAudioContextState() {
+  if (listenerStopped) return;
+  const audio = document.getElementById('player');
+  if (audio && !audio.paused && audioContextHeld()) resumeAudioContext();
+}
+
+function voiceIsTalking() {
+  const vo = document.getElementById('voiceover-el');
+  return !!(vo && vo.getAttribute('src') && !vo.paused && !vo.ended);
+}
+
+let musicPathBrokenSince = 0;
+let lastMusicClock = 0;
+let lastMusicWall = 0;
+
+function musicPathBroken() {
+  const audio = document.getElementById('player');
+  if (!audio || listenerStopped || audio.paused || !audio.getAttribute('src')) return false;
+  if (audioContextHeld()) return true;
+  if (musicGain && musicGain.gain.value < 0.01 && !voiceIsTalking()) return true;
+  if (audioCtx && audioCtx.state === 'running') {
+    const wall = Date.now();
+    const clock = audioCtx.currentTime;
+    const frozen = lastMusicWall && wall - lastMusicWall >= 1500 && clock - lastMusicClock < 0.05;
+    lastMusicClock = clock;
+    lastMusicWall = wall;
+    if (frozen) return true;
+  }
+  return false;
+}
+
+async function recoverMusicPath() {
+  const audio = document.getElementById('player');
+  if (!audio || listenerStopped) return;
+  preferPlaybackSession();
+  if (audioContextHeld()) {
+    await resumeAudioContext();
+    // iOS sometimes stays silent until the context is parked and started again.
+    if (audioContextHeld() && audioCtx.suspend) {
+      try { await audioCtx.suspend(); } catch (e) {}
+      await resumeAudioContext();
+    }
+  }
+  if (musicGain && musicGain.gain.value < 0.01 && !voiceIsTalking()) {
+    setMusicLevel(tailFor ? 0.22 : 1);
+  }
+}
+
+function watchMusicPath() {
+  const audio = document.getElementById('player');
+  if (audio && !listenerStopped && !audio.paused && audio.getAttribute('src') && audio.readyState < 2) {
+    if (!musicPathBrokenSince) musicPathBrokenSince = Date.now();
+    if (Date.now() - musicPathBrokenSince >= 3000) retryAudio();
+    return;
+  }
+  if (!musicPathBroken()) {
+    musicPathBrokenSince = 0;
+    return;
+  }
+  if (!musicPathBrokenSince) musicPathBrokenSince = Date.now();
+  resumeAudioContext();
+  if (Date.now() - musicPathBrokenSince >= 3000) recoverMusicPath();
+}
+
+function bindMusicPathRecovery() {
+  if (bindMusicPathRecovery.done) return;
+  bindMusicPathRecovery.done = true;
+  const wake = () => {
+    if (document.visibilityState && document.visibilityState !== 'visible') return;
+    unlockMusicPath();
+    const audio = document.getElementById('player');
+    if (audio && !listenerStopped && audio.getAttribute('src') && !audio.paused) {
+      audio.play().catch(() => {});
+    }
+  };
+  document.addEventListener('visibilitychange', wake);
+  window.addEventListener('pageshow', wake);
+  window.addEventListener('focus', wake);
+  document.addEventListener('pointerdown', wake, true);
+  document.addEventListener('touchstart', wake, true);
+  document.addEventListener('keydown', wake, true);
+  setInterval(watchMusicPath, 1000);
+}
+
 function setupAudioAnalysis() {
   if (audioAnalysisReady) return;
   const audio = document.getElementById('player');
   if (!audio || !audio.src) return;
   try {
-    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    unlockMusicPath();
+    if (!audioCtx) throw new Error('no audio context');
     analyser = audioCtx.createAnalyser();
     analyser.fftSize = 256;
     frequencyData = new Uint8Array(analyser.frequencyBinCount);
@@ -398,6 +522,7 @@ function setupAudioAnalysis() {
     analyser.connect(musicGain);
     musicGain.connect(audioCtx.destination);
     audioAnalysisReady = true;
+    resumeAudioContext();
   } catch (e) {
     console.warn('Audio analysis not available:', e);
   }
@@ -415,6 +540,7 @@ function setupAudio(noSeek) {
     // slack stops an early 'ended' from replaying the tail of the same track.
     const now = liveNow() + 500;
     currentTrack = Math.max(0, tracks.findIndex((t) => now < t.startsAt + t.durationMs));
+    currentTrack = nextPlayableTrack(currentTrack);
     seekSeconds = Math.max(0, liveNow() - tracks[currentTrack].startsAt) / 1000;
   } else if (noSeek) {
     currentTrack = 0;
@@ -455,13 +581,11 @@ function setupAudio(noSeek) {
 
   const tryPlay = (e) => {
     if (e && e.target && e.target.closest && (e.target.closest('.transport') || e.target.closest('.deck-transport') || e.target.closest('#btn-gallery'))) {
-      if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+      unlockMusicPath();
       return;
     }
     audio.play().catch(() => {});
-    if (audioCtx && audioCtx.state === 'suspended') {
-      audioCtx.resume();
-    }
+    unlockMusicPath();
     document.removeEventListener('keydown', tryPlay);
     document.removeEventListener('click', tryPlay, true);
   };
@@ -551,12 +675,17 @@ function bufferNext() {
       return res.blob();
     })
     .then((blob) => {
+      if (!blob || blob.size < 1) throw new Error('empty track');
+      return blob;
+    })
+    .then((blob) => {
       if (ahead.get(file) !== held) return;
       held.url = URL.createObjectURL(blob);
       bufferNext();
     })
-    .catch(() => {
+    .catch((err) => {
       if (ahead.get(file) !== held) return;
+      console.warn('DIR preload failed:', file, err && err.message);
       dropAhead(file);
       setTimeout(() => { if (playlist) bufferNext(); }, 5000);
     });
@@ -571,16 +700,56 @@ function sourceFor(file) {
 }
 
 // A dropped stream comes back on its own, quietly, as often as it takes.
+// After a few misses the current file is skipped so a dead mix cannot leave
+// the DJ talking over silence.
+const TRACK_RETRY_LIMIT = 3;
 let audioRetries = 0;
 let audioRetry = 0;
 let listenerStopped = false;
+const failedFiles = new Set();
+
+function trackFileKey(track) {
+  return track && (playlistBase + (track.file || ''));
+}
+
+function nextPlayableTrack(from) {
+  if (!playlist || !playlist.tracks.length) return from;
+  const tracks = playlist.tracks;
+  for (let step = 0; step < tracks.length; step += 1) {
+    const at = playlist.live ? from + step : (from + step) % tracks.length;
+    if (playlist.live && at >= tracks.length) break;
+    const track = tracks[at];
+    if (track && track.file && !failedFiles.has(trackFileKey(track))) return at;
+  }
+  return from;
+}
+
+function skipFailedTrack() {
+  const audio = document.getElementById('player');
+  const failed = playlist && playlist.tracks[currentTrack];
+  if (failed && failed.file) failedFiles.add(trackFileKey(failed));
+  console.warn('DIR track failed, skipping', failed && (failed.title || failed.file), audio && audio.error);
+  stopVoiceover();
+  setMusicLevel(1);
+  audioRetries = 0;
+  if (playlist && playlist.live) {
+    goLive(true, false);
+    return;
+  }
+  advanceTrack(false);
+}
 
 function retryAudio() {
   const audio = document.getElementById('player');
-  if (listenerStopped || !audio.error || !audio.getAttribute('src') || !playlist) return;
+  if (listenerStopped || !audio || !audio.getAttribute('src') || !playlist) return;
+  if (!audio.error && audio.readyState >= 3) return;
   clearTimeout(audioRetry);
   audioRetry = setTimeout(() => {
     if (listenerStopped) return;
+    if (audioRetries >= TRACK_RETRY_LIMIT) {
+      skipFailedTrack();
+      return;
+    }
     if (playlist.live) {
       setupAudio();
       return;
@@ -591,6 +760,12 @@ function retryAudio() {
     audio.play().catch(() => {});
   }, Math.min(8000, 1000 * 2 ** audioRetries));
   audioRetries += 1;
+}
+
+function onMusicError() {
+  stopVoiceover();
+  setMusicLevel(1);
+  retryAudio();
 }
 
 let trackChangeInProgress = false;
@@ -643,7 +818,11 @@ function beginTail(next) {
   if (tailFor === key) return;
   tailFor = key;
   fadeMusicTo(0.22, CROSS_S * 0.7);
-  if (next.voiceoverFile && !voiceoverIs(next)) startVoiceoverIfNeeded(next);
+  // The next song has to be in hand, or at least not already known dead,
+  // before its DJ drop starts. Otherwise a failed mix leaves only the voice.
+  if (next.voiceoverFile && !voiceoverIs(next) && !failedFiles.has(trackFileKey(next))) {
+    startVoiceoverIfNeeded(next);
+  }
 }
 
 function onSegmentTime() {
@@ -694,6 +873,7 @@ function advanceTrack(ident) {
     audio.src = sourceFor(playlistBase + arrived.file);
     audio.currentTime = 0;
     audio.play().catch(() => {});
+    unlockMusicPath();
     startVoiceoverIfNeeded();
     if (fromTail) fadeMusicTo(arrived.voiceoverFile ? MUSIC_UNDER_VOICE : 1, 2.2);
     bufferNext();
@@ -890,7 +1070,7 @@ function togglePlay() {
   if (!audio || !audio.src) return;
   if (audio.paused) {
     audio.play().catch(() => {});
-    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+    unlockMusicPath();
   } else {
     stopPlayback();
   }
@@ -921,7 +1101,7 @@ function playAudio() {
   const audio = document.getElementById('player');
   if (!audio || !audio.src) return;
   audio.play().catch(() => {});
-  if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+  unlockMusicPath();
 }
 
 function prevTrack() {
@@ -996,10 +1176,11 @@ function startVoiceoverIfNeeded(track) {
   vo.addEventListener('playing', () => setMusicLevel(MUSIC_UNDER_VOICE), { signal });
   vo.addEventListener('ended', () => setMusicLevel(1), { signal });
   vo.addEventListener('error', () => setMusicLevel(1), { signal });
+  vo.addEventListener('pause', () => setMusicLevel(1), { signal });
 
   vo.src = playlistBase + track.voiceoverFile;
   vo.load();
-  vo.play().catch(() => {});
+  vo.play().catch(() => setMusicLevel(1));
 }
 
 let _flashActive = false;
@@ -1177,9 +1358,22 @@ function liveNow() {
   return Date.now() + serverOffsetMs;
 }
 
+function liveFetchOptions() {
+  if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
+    return { signal: AbortSignal.timeout(8000) };
+  }
+  return undefined;
+}
+
 async function fetchLive() {
   const sent = Date.now();
-  const data = await fetchJson(apiUrl('/broadcast'));
+  let data;
+  try {
+    data = await fetchJson(apiUrl('/broadcast'), liveFetchOptions());
+  } catch (e) {
+    console.warn('DIR broadcast failed, resyncing from airing:', e && e.message);
+    data = await fetchJson(apiUrl('/airing'), liveFetchOptions());
+  }
   serverOffsetMs = data.serverTime - (sent + Date.now()) / 2;
   if (!Array.isArray(data.segments) || !data.segments.length) throw new Error('dead air');
   return { live: true, tracks: data.segments };
@@ -1244,6 +1438,8 @@ async function goLive(fromTrackEnd, ident) {
     try {
       next = await fetchLive();
     } catch (e) {
+      console.warn('DIR timeline failed:', e && e.message);
+      stopVoiceover();
       if (fromTrackEnd) liveRetry = setTimeout(() => goLive(true, ident), LIVE_RETRY_MS);
       return;
     }
@@ -1391,9 +1587,7 @@ async function selectShow(showId, ident = true) {
   if (ident) idents.play();
   updateTrackInfo();
 
-  if (audioCtx && audioCtx.state === 'suspended') {
-    audioCtx.resume();
-  }
+  unlockMusicPath();
   if (audio) {
     audio.play().catch(() => {});
   }
@@ -1517,8 +1711,16 @@ let audioAnalysisReady = false;
   if (player) {
     player.addEventListener('playing', idents.loadDone);
     player.addEventListener('error', idents.loadDone);
-    player.addEventListener('error', retryAudio);
-    player.addEventListener('playing', () => { audioRetries = 0; });
+    player.addEventListener('error', onMusicError);
+    player.addEventListener('stalled', () => {
+      const audio = document.getElementById('player');
+      if (audio && audio.readyState < 3) retryAudio();
+    });
+    player.addEventListener('playing', () => {
+      audioRetries = 0;
+      const track = playlist && playlist.tracks[currentTrack];
+      if (track) failedFiles.delete(trackFileKey(track));
+    });
     player.addEventListener('play', () => { listenerStopped = false; });
   }
   gallery.init();
@@ -1555,6 +1757,7 @@ let audioAnalysisReady = false;
   // Filter set/clear wrappers live in setupControls (one layer, not two).
   updateNowPlaying();
   setupControls();
+  bindMusicPathRecovery();
   gallery.saveCurrentPreset();
   setupDeckRetraction();
   setupLogoHover();
