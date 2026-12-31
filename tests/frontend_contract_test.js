@@ -190,6 +190,7 @@ test('the music drops under a DJ voice only once the voice is playing, and alway
     assert.match(js, new RegExp(`addEventListener\\('${event}', \\(\\) => setMusicLevel\\(1\\)`));
   }
   assert.match(js, /function stopVoiceover[\s\S]*?setMusicLevel\(1\);\n}/);
+  assert.match(js, /addEventListener\('pause', \(\) => setMusicLevel\(1\)/);
 });
 
 test('a track change picks a weighted artwork, so no artwork always follows another', () => {
